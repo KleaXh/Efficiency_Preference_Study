@@ -2,7 +2,6 @@ import socket
 import time
 import math
 
-# Reverted to Zahra's original robot IP
 ROBOT_IP = "192.168.1.15"
 DASHBOARD_PORT = 29999
 CONTROL_PORT = 30002
@@ -245,18 +244,7 @@ def activate_gripper():
         return False
 
 def trigger_urp_program(urp_name, orange_mode=False):
-    """
-    Loads and runs a URP program.
-
-    KLEA CHANGE 2: folder changed from "Zahra"/"Zahra/Orange" to "Klea".
-    orange_mode parameter kept for compatibility but always uses "Klea" folder.
-
-    KLEA CHANGE 3: grace period added after play — waits up to 2s for PLAYING
-    state before returning, so robot_executor does not see false STOPPED.
-
-    TIMING REDUCTION: reduced inter-task sleep times to cut dead time between
-    consecutive robot tasks. All changes marked with TIMING below.
-    """
+    """Loads and runs a URP program from the Klea folder on the pendant."""
     print(f"🔄 Loading URP program: {urp_name}")
 
     print("🛑 Stopping robot...")
@@ -271,7 +259,6 @@ def trigger_urp_program(urp_name, orange_mode=False):
         send_dashboard_command("stop")
         time.sleep(0.5)      # TIMING: was 1.0s — keep slightly longer only on force-stop
 
-    # KLEA CHANGE 2: always use "Klea" folder
     folder = "Klea"
     program_name = urp_name
     file_path = f"{folder}/{program_name}.urp"
@@ -307,8 +294,7 @@ def trigger_urp_program(urp_name, orange_mode=False):
         print(f"   Response: {response}")
         return False
 
-    # KLEA CHANGE 3: wait up to 2s for PLAYING state.
-    # TIMING: poll every 0.15s instead of 0.3s — catches PLAYING state faster.
+    # Wait up to 2s for PLAYING state before returning.
     deadline = time.time() + 2.0
     while time.time() < deadline:
         state = send_dashboard_command("programState")

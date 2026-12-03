@@ -221,8 +221,8 @@ def get_tasks(optimizationMode: str = Query("no-optimization")):
             "Instruction": row["Instruction"],
             "ImageName": row["ImageName"],
             "ImageName2": str(row.get("ImageName2","")).strip() if "ImageName2" in df.columns and str(row.get("ImageName2","")).strip() not in ("","nan","NaN") else None,
-            "Time_Human": int(row["Time_Human"]) if str(row.get("Time_Human","")).strip() not in ("","nan","NaN") else None,
-            "Time_Robot": int(row["Time_Robot"]) if str(row.get("Time_Robot","")).strip() not in ("","nan","NaN") else None,
+            "Time_Human": float(row["Time_Human"]) if str(row.get("Time_Human","")).strip() not in ("","nan","NaN") else None,
+            "Time_Robot": float(row["Time_Robot"]) if str(row.get("Time_Robot","")).strip() not in ("","nan","NaN") else None,
             "Time_Human_Real": float(row["Time_Human_Real"]) if "Time_Human_Real" in df.columns and str(row.get("Time_Human_Real","")).strip() not in ("","nan","NaN") else None,
             "RobotCode": row["RobotCode"],
             "fixedToHuman": str(row["RobotCode"]).strip().lower() == "cannot" if "RobotCode" in df.columns else False,
@@ -264,7 +264,6 @@ def get_tasks(optimizationMode: str = Query("no-optimization")):
 def get_robot_message():
     message = robot_executor.robot_message
     execution_message = robot_executor.execution_message
-    print(f"🔍 Robot message endpoint called, returning: message='{message}', executionMessage='{execution_message}'")
     return {"message": message, "executionMessage": execution_message}
 
 
@@ -341,7 +340,6 @@ def check_human_dependency():
     if not current_task:
         return {"allowed": True, "message": "No human tasks remaining"}
     
-    print(f"🔍 Checking human task dependencies for: '{current_task}'")
     print(f"   Human task dependencies: {dependency_manager.human_task_dependency}")
     print(f"   All finished tasks: {dependency_manager.all_finished_tasks}")
     
@@ -366,7 +364,6 @@ def check_robot_dependency():
     if not current_task:
         return {"allowed": True, "message": "No robot tasks remaining"}
     
-    print(f"🔍 Checking robot task dependencies for: '{current_task}'")
     print(f"   Robot task dependencies: {dependency_manager.robot_task_dependency}")
     print(f"   All finished tasks: {dependency_manager.all_finished_tasks}")
     
@@ -400,7 +397,6 @@ def get_execution_state():
         "task_dependencies": dependency_manager.dependencies,
     }
 
-@app.get("/debug-dependencies")
 def debug_dependencies():
     """Debug endpoint to check dependency state"""
     return {
@@ -485,12 +481,6 @@ async def get_current_robot_task():
 
 
 
-@app.get("/robot/current_task")
-async def get_current_robot_task():
-    if ROBOT_CONNECTED:
-        return {"current_task": robot_executor.current_task}
-    else:
-        return {"status": "bypassed", "detail": "Pause simulated"}
 
 
 @app.get("/robot/pause")
@@ -645,7 +635,6 @@ def participant_count():
         if valid_participants:
             participant_numbers = [int(str(p)[1:]) for p in valid_participants]
             max_number = max(participant_numbers)
-            print(f"🔍 Debug: Found participants: {valid_participants}, max number: {max_number}")
             return {"count": max_number}
         else:
             return {"count": 0}
@@ -658,22 +647,18 @@ def participant_count():
 @app.get("/previous-allocation")
 def get_previous_allocation():
     try:
-        print(f"🔍 Loading previous allocation from: {SAVE_PATH}")
         
         if not os.path.exists(SAVE_PATH):
             print(f"❌ File not found: {SAVE_PATH}")
             raise HTTPException(status_code=404, detail="participant_data.xlsx not found")
 
         df = pd.read_excel(SAVE_PATH)
-        print(f"🔍 Excel file loaded, shape: {df.shape}")
-        print(f"🔍 Columns: {list(df.columns)}")
 
         if df.empty or len(df.columns) <= 3:
             print(f"❌ No valid data found. Empty: {df.empty}, Columns: {len(df.columns)}")
             raise HTTPException(status_code=404, detail="No valid previous allocations found")
 
         last_row = df.iloc[-1]
-        print(f"🔍 Last row data: {last_row.to_dict()}")
         tasks = []
 
         # Only iterate over task columns. The first 4 columns are metadata:
@@ -684,11 +669,9 @@ def get_previous_allocation():
                 if not (0 <= value <= 10):  # Ensure it's within slider range
                     value = 5  # Default if invalid
                 assigned_to = "Human" if value <= 5 else "Robot"
-                print(f"🔍 Task: {col}, Value: {value}, Assigned: {assigned_to}")
             except (ValueError, TypeError):
                 value = 5
                 assigned_to = "Unassigned"
-                print(f"🔍 Task: {col}, Invalid value, using default")
 
             tasks.append({
                 "name": col,
@@ -716,24 +699,6 @@ def get_previous_allocation():
 
 @app.post("/save")
 def save_to_excel(data: SaveRequest):
-    try:
-        print(f"🔍 Debug: Received save request data: {data}")
-        print(f"🔍 Debug: Data type: {type(data)}")
-        print(f"🔍 Debug: Participant ID: {data.participantId}")
-        print(f"🔍 Debug: Allocation Time: {data.allocationTime}")
-        print(f"🔍 Debug: Start Time: {data.startTime}")
-        print(f"🔍 Debug: Finish Time: {data.finishTime}")
-        print(f"🔍 Debug: Tasks count: {len(data.tasks)}")
-        for i, task in enumerate(data.tasks):
-            print(f"🔍 Debug: Task {i}: {task.taskName} = {task.allocationValue}")
-    except Exception as e:
-        print(f"❌ Error in save endpoint: {e}")
-        print(f"🔍 Debug: Error type: {type(e)}")
-        print(f"🔍 Debug: Error details: {str(e)}")
-        if "validation" in str(e).lower():
-            raise HTTPException(status_code=422, detail=f"Validation error: {str(e)}")
-        else:
-            raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
     if os.path.exists(SAVE_PATH):
         wb = load_workbook(SAVE_PATH)
         ws = wb.active
@@ -785,13 +750,6 @@ import re
 log_lock      = Lock()
 _BACKEND_DIR   = os.path.dirname(os.path.abspath(__file__))
 MASTER_LOG    = os.path.join(_BACKEND_DIR, "TaskMind_Master_Log.xlsx")
-# All_Participants_Summary.xlsx — same row shape as the master log, kept as
-# a separate file purely for convenience (open one file, see every participant).
-# NOTE: ALL_PART_LOG/ALL_PART_COLS were referenced by get_or_create_all_participants()
-# and log_scenario_complete() but never actually defined anywhere in this file —
-# every real-scenario completion (A/B/C/D) was crashing with a NameError at the
-# "All_Participants_Summary.xlsx" write step. Fixed here (ALL_PART_COLS is set
-# right after MASTER_COLS is defined below, since it mirrors that schema).
 ALL_PART_LOG  = os.path.join(_BACKEND_DIR, "All_Participants_Summary.xlsx")
 INDIVIDUAL_DIR = os.path.join(_BACKEND_DIR, "participant_logs")  # parent folder
 COUNTER_FILE  = "participant_counter.txt"
@@ -993,21 +951,6 @@ EVENTS_COLS = [
     "Assigned_To", "Time_Since_Start_s", "Preference_Score", "Details",
 ]
 
-# One row per participant per scenario — the "how did this run go" summary.
-# Column definitions:
-#   Total_Time_s         : wall-clock seconds from Start to Finish button press
-#   Human_Time_s          : seconds elapsed when the human finished their LAST
-#                          assigned task (their own effective completion time)
-#   Robot_Time_s          : seconds elapsed when the robot finished its LAST
-#                          assigned task (its own effective completion time)
-#   Planned_Optimal_s    : fastest possible makespan from greedy allocation (time reference)
-#   Time_Violation_pct   : (Total - Optimal) / Optimal × 100  → 0% = as fast as possible
-#   Efficiency_Ratio_pct : Total_Time_A / Total_Time_this × 100. A=100% by definition.
-#   PSS_pct              : Preference Satisfaction Score — % of total preference score (0-8) given to human
-#   PV_pct               : Preference Violation Score — avg score (0-8) of robot tasks / 8 × 100
-#                          High PV = robot got preferred tasks. Low PV = robot got low-scored tasks.
-# Summary sheet columns — one row per participant per scenario.
-#
 # METRIC DEFINITIONS:
 #   Total_Time_s         : wall-clock seconds from Start to Finish button
 #   Human_Time_s          : seconds from scenario start until the human's own
@@ -2160,7 +2103,6 @@ def save_participant_order(data: dict):
         task_mode = data.get("taskMode", "")
         
         # Debug logging
-        print(f"🔍 Backend received save request:")
         print(f"   Participant ID: {participant_id}")
         print(f"   Task mode: {task_mode}")
         print(f"   Number of blocks: {len(block_order)}")
@@ -2193,7 +2135,6 @@ def save_participant_order(data: dict):
         while len(row_data) < 10:  # 1 for participant ID + 1 for mode + 8 for blocks
             row_data.append("")
         
-        print(f"🔍 Row data being written to Excel: {row_data}")
         
         ws.append(row_data)
         wb.save(filename)
@@ -2247,8 +2188,6 @@ def load_participant_order(participant_id: str):
     try:
         filename = "Participant_order.xlsx"
         
-        print(f"🔍 Loading block order from last Yellow mode row (ignoring participant_id: {participant_id})")
-        print(f"🔍 Looking for file: {filename}")
         
         if not os.path.exists(filename):
             print(f"❌ File not found: {filename}")
@@ -2258,13 +2197,11 @@ def load_participant_order(participant_id: str):
         wb = load_workbook(filename)
         ws = wb.active
         
-        print(f"🔍 Excel file opened, max row: {ws.max_row}, max column: {ws.max_column}")
         
         # Find the last row with "Yellow" mode in the second column
         participant_row = None
         for row_num in range(ws.max_row, 1, -1):  # Start from last row and go backwards, skip header
             row = list(ws.iter_rows(min_row=row_num, max_row=row_num, values_only=True))[0]
-            print(f"🔍 Checking row {row_num}: {row}")
             
             # Check if the second column (index 1) contains "Yellow"
             if len(row) > 1 and row[1] == "Yellow":
@@ -2278,14 +2215,11 @@ def load_participant_order(participant_id: str):
         
         # Extract block names (skip first two columns: participant ID and mode)
         block_names = []
-        print(f"🔍 Extracting block names from row: {participant_row}")
         for i in range(2, len(participant_row)):  # Start from index 2 to skip participant ID and mode
             cell_value = participant_row[i]
-            print(f"🔍 Column {i}: '{cell_value}'")
             if cell_value and str(cell_value).strip():  # Check if cell is not empty
                 block_names.append(str(cell_value).strip())
             else:
-                print(f"🔍 Empty cell at column {i}, stopping extraction")
                 break  # Stop at first empty cell
         
         wb.close()
@@ -2317,11 +2251,6 @@ async def start_robot_tasks(request: Request):
     tasks = data.get("tasks", [])
     robot_tasks = [t for t in tasks if t.get("assignedTo") == "Robot"]
 
-    print(f"🔍 Debug - Starting robot tasks")
-    print(f"🔍 Debug - Total tasks received: {len(tasks)}")
-    print(f"🔍 Debug - Robot tasks found: {len(robot_tasks)}")
-    print(f"🔍 Debug - Robot tasks: {[t.get('name', 'Unknown') for t in robot_tasks]}")
-    print(f"🔍 Debug - Robot codes: {[t.get('RobotCode', 'Unknown') for t in robot_tasks]}")
 
     for task in robot_tasks:
         robot_executor.add_task(task["RobotCode"])
@@ -2348,7 +2277,6 @@ async def initialize_robot(request: Request):
         data = await request.json()
         task_mode = data.get("taskMode", "")
 
-        print(f"🔍 Debug - Task Mode from frontend: {task_mode}")
 
         # ── INIT METHOD: set USE_URP = True to run start_action.urp from pendant
         #                set USE_URP = False to use hardcoded joint angles below
@@ -2362,8 +2290,6 @@ async def initialize_robot(request: Request):
         check_robot_state()
 
         if USE_URP:
-            # ── Option 1: run Klea/start_action.urp from the pendant ──────────
-            # Requires: /programs/Klea/start_action.urp exists on pendant
             print("▶️ Running Klea/start_action.urp ...")
             success = trigger_urp_program("start_action")
             if not success:
@@ -2371,26 +2297,6 @@ async def initialize_robot(request: Request):
             print("✅ Robot at start position via start_action.urp")
             return {"status": "success", "task_type": "start_action", "program": "Klea/start_action.urp"}
 
-        else:
-            # ── Option 2: send joint angles directly ──────────────────────────
-            # Klea's init position (Base, Shoulder, Elbow, Wrist1, Wrist2, Wrist3)
-            joint_positions = [-108.35, -137.28, 138.18, -91.52, -88.47, -22.82]
-            task_type = "klea_init"
-
-            print(f"🔧 Moving to joint angles: {joint_positions}")
-            success = send_joint_positions_urbasic(joint_positions)
-            if not success:
-                success = send_joint_positions_urbasic_simple(joint_positions)
-            if not success:
-                success = send_joint_positions_improved(joint_positions)
-            if not success:
-                return {"status": "error", "message": "All movement methods failed."}
-
-            gripper_success = activate_gripper()
-            print(f"✅ Robot initialized: {joint_positions}")
-            return {"status": "success", "task_type": task_type,
-                    "joint_positions": joint_positions, "gripper_activated": gripper_success}
-        
     except Exception as e:
         print(f"❌ Initialize robot failed: {e}")
         return {"status": "error", "message": str(e)}

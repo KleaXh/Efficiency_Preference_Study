@@ -363,55 +363,30 @@ class RobotExecutor:
                 time.sleep(0.5)  # TIMING: was 2s
 
     def execute_task(self, urp_name):
-        """Execute a URP program and monitor its completion.
-
-        CHANGED FILES:
-          backend/robot_executor.py  — this function (execute_task)
-          backend/urp_trigger.py     — trigger_urp_program, folder name, IP
-
-        VS ZAHRA: monitoring loop is identical line-for-line.
-        The ONLY lines added vs Zahra are:
-          1. `elapsed = time.time() - execution_start_time`  (track time since play)
-          2. `if elapsed < grace_period: continue`           (ignore early STOPPED)
-          3. `grace_period = 2.0` variable declaration
-        Everything else — initial_state check, pause logic, STOPPED/PLAYING
-        detection, max_wait_time extension — is Zahra's original code unchanged.
-        """
+        """Execute a URP program and monitor its completion."""
         if not self.task_mapping:
             self.load_task_mapping()
 
-        # ZAHRA: task_name = self.get_current_task_name()
-        # ZAHRA: print(f"📋 Task name: {task_name}")
         task_name = self.get_current_task_name()
         print(f"🚀 Executing URP program: {urp_name} (task: {task_name})")
 
-        # ── TRIGGER ──────────────────────────────────────────────────────────
-        # ZAHRA original line:
-        #   success = trigger_urp_program(urp_name, self.orange_mode)
-        # KLEA change: removed orange_mode param (no orange mode in Klea's setup)
         success = trigger_urp_program(urp_name)
         if not success:
             print(f"❌ Failed to trigger URP program: {urp_name}")
             return False
 
-        # ── INITIAL STATE CHECK — IDENTICAL TO ZAHRA ────────────────────────
-        # Zahra's exact lines below — diagnostic only, does NOT block loop entry:
         try:
             initial_state = send_dashboard_command("programState")
             if initial_state and ("PLAYING" in initial_state.upper() or "RUNNING" in initial_state.upper()):
                 print(f"✅ Task '{urp_name}' started successfully")
             else:
-                # ZAHRA: print(f"⚠️ Task '{urp_name}' may not have started properly: '{initial_state}'")
                 print(f"⚠️ Task '{urp_name}' initial state: '{initial_state}' — monitoring anyway")
         except Exception as e:
             print(f"⚠️ Could not read initial state: {e}")
 
-        # ── MONITORING LOOP ──────────────────────────────────────────────────
         print(f"⏳ Monitoring task '{urp_name}' execution...")
         execution_start_time = time.time()
-        # KLEA ADDITION (not in Zahra):
         grace_period = 2.0    # ignore STOPPED within first 2s — robot may not have left STOPPED yet
-        # ZAHRA original lines below (unchanged):
         pause_start_time = None
         max_wait_time = self.get_task_time(urp_name)
         check_interval = 0.5
@@ -419,13 +394,11 @@ class RobotExecutor:
 
         while time.time() - execution_start_time < max_wait_time:
             try:
-                # ZAHRA original — identical:
                 if self.pause_reset_flag:
                     print(f"🔄 Pause waiting time reset due to page refresh for task '{urp_name}'")
                     self.pause_reset_flag = False
                     return False
 
-                # ZAHRA original pause handling — identical:
                 if not self.started:
                     if not was_paused:
                         pause_start_time = time.time()
@@ -452,35 +425,23 @@ class RobotExecutor:
                     else:
                         print(f"▶️ Task '{urp_name}' execution resumed")
 
-                # ZAHRA original state poll:
-                # state = send_dashboard_command("programState")
-                # print(f"🔍 Debug: Robot state: '{state}' for task '{urp_name}'")
                 state = send_dashboard_command("programState")
-                # KLEA ADDITION: track elapsed so we can ignore early STOPPED
                 elapsed = time.time() - execution_start_time
                 print(f"🔍 Debug: Robot state: '{state}' for task '{urp_name}' (elapsed {elapsed:.1f}s)")
 
-                # ZAHRA original STOPPED check:
-                # if state and ("STOPPED" in state.upper() or "IDLE" in state.upper()):
-                #     print(f"✅ Task '{urp_name}' finished (STOPPED/IDLE state)")
-                #     return True
-                # KLEA CHANGE: added grace_period guard before returning True
                 if state and ("STOPPED" in state.upper() or "IDLE" in state.upper()):
                     if elapsed < grace_period:
-                        # KLEA ADDITION: robot hasn't transitioned to PLAYING yet
                         print(f"⏳ STOPPED within grace period ({elapsed:.1f}s < {grace_period}s) — waiting")
                         time.sleep(check_interval)
                         continue
                     print(f"✅ Task '{urp_name}' finished (STOPPED/IDLE state)")
                     return True
 
-                # ZAHRA original PLAYING check — identical:
                 elif state and ("PLAYING" in state.upper() or "RUNNING" in state.upper()):
                     print(f"⏳ Task '{urp_name}' still executing...")
                     time.sleep(check_interval)
                     continue
 
-                # ZAHRA original unknown state — identical:
                 else:
                     print(f"✅ Task '{urp_name}' finished (unknown state: '{state}')")
                     return True
@@ -490,7 +451,6 @@ class RobotExecutor:
                 time.sleep(check_interval)
                 continue
 
-        # ZAHRA original timeout — identical:
         print(f"✅ Task '{urp_name}' finished (max wait time exceeded)")
         return True
 
