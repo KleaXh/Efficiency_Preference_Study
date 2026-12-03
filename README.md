@@ -7,6 +7,7 @@ Human-robot task allocation interface for assembly experiments.
 **Backend** — open a terminal in the backend folder:
 
 ```
+pip install -r requirements.txt
 .\venv\Scripts\activate
 uvicorn main:app --reload
 ```
@@ -16,6 +17,7 @@ Check it in the browser: http://127.0.0.1:8000/
 **Frontend** — open a second terminal in the frontend folder:
 
 ```
+npm install
 npm start
 ```
 
