@@ -1,0 +1,212 @@
+/* ══════════════════════════════════════════════
+   TaskSequenceView — right panel
+   All group blocks fill 100% width consistently
+══════════════════════════════════════════════ */
+
+.sequence-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25vw;
+  padding: 0.4vw;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.sequence-view h3 {
+  font-size: 0.88vw;
+  font-weight: 800;
+  color: #1a1a2e;
+  margin: 0 0 0.15vw;
+  padding-bottom: 0.25vw;
+  border-bottom: 2px solid #e8ecf8;
+  flex-shrink: 0;
+}
+
+.hint      { font-size:0.62vw; color:#888; font-style:italic; margin:0 0 0.2vw; flex-shrink:0; }
+.hint-warn { font-size:0.62vw; color:#e53935; font-style:italic; margin:0 0 0.2vw; flex-shrink:0; }
+
+/* Scrollable task list */
+.task-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25vw;
+}
+
+/* ── Group / independent containers — always full width ── */
+.dependency-group-container,
+.independent-task-container {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #dde3f0;
+  border-radius: 0.45vw;
+  background: white;
+  overflow: hidden;
+  cursor: grab;
+  flex-shrink: 0;
+  transition: box-shadow 0.15s;
+}
+
+.dependency-group-container:hover,
+.independent-task-container:hover {
+  box-shadow: 0 0.15vw 0.5vw rgba(90,126,245,0.15);
+}
+
+.dependency-group-container:active,
+.independent-task-container:active { cursor: grabbing; }
+
+.last-task-fixed {
+  cursor: not-allowed !important;
+  opacity: 0.8;
+}
+.last-task-fixed:hover { box-shadow: none !important; }
+
+/* ── Group header ── */
+.dependency-group-header {
+  background: linear-gradient(135deg, #5a7ef5, #43c6ac);
+  padding: 0.2vw 0.5vw;
+  text-align: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dependency-group-label {
+  font-size: 0.6vw;
+  font-weight: 800;
+  color: white;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dependency-group-content {
+  padding: 0.15vw 0.2vw;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1vw;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* ── Task card — full width, consistent height ── */
+.task-card {
+  display: flex;
+  align-items: center;
+  padding: 0.18vw 0.28vw;
+  border-radius: 0.28vw;
+  border: 1px solid #eaecf8;
+  font-size: 0.62vw;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 1.7vw;
+  transition: background 0.12s;
+}
+
+.task-card.unassigned { background: #f8f9ff; }
+.task-card.human      { background: #FFFDE7; border-color: #F0C400; }
+.task-card.robot      { background: #EAF1FF; border-color: #7DAFF0; }
+.last-task-card       { border-color: #e53935 !important; opacity: 0.8; }
+
+.task-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2vw;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Task name */
+.task-name {
+  flex: 1;
+  font-size: 0.6vw;
+  font-weight: 600;
+  color: #1a1a2e;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.25;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.2vw;
+  flex-wrap: wrap;
+}
+
+.task-id-badge {
+  font-size: 0.55vw;
+  font-weight: 800;
+  color: #5a7ef5;
+  flex-shrink: 0;
+}
+
+.last-task-card .task-name { color: #e53935; }
+.lock-icon { font-size: 0.55vw; flex-shrink: 0; }
+
+/* ── Right controls ── */
+.task-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.2vw;
+  flex-shrink: 0;
+  margin-left: 0.15vw;
+}
+
+/* Score badge */
+.score-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2vw;
+  height: 1.2vw;
+  padding: 0 0.1vw;
+  border-radius: 0.6vw;
+  background: #5a7ef5;
+  color: white;
+  font-size: 0.52vw;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.task-card.human .score-badge  { background: #D4A800; }
+.task-card.robot .score-badge  { background: #1A56A0; }
+.last-task-card  .score-badge  { background: #e53935; }
+
+/* Assignment pill */
+.assign-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1vw 0.3vw;
+  border-radius: 2vw;
+  font-size: 0.5vw;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.assign-pill--human { background:#FFFDE7; color:#7A5F00; border:1px solid #F0C400; }
+.assign-pill--robot { background:#EAF1FF; color:#1A56A0; border:1px solid #7DAFF0; }
+.assign-pill--none  { background:#f5f5f5; color:#aaa;    border:1px dashed #ccc;  }
+
+/* H/R toggle (Scenario D) */
+.assign-toggle { display:flex; gap:0.12vw; flex-shrink:0; }
+
+.assign-toggle-btn {
+  padding: 0.1vw 0.28vw;
+  font-size: 0.5vw;
+  font-weight: 700;
+  border-radius: 2vw;
+  border: 1px solid #ccc;
+  background: #f5f5f5;
+  color: #888;
+  cursor: pointer;
+  transition: all 0.12s;
+  white-space: nowrap;
+}
+.assign-toggle-btn:hover         { background:#e8eeff; border-color:#5a7ef5; color:#5a7ef5; }
+.assign-toggle-btn.active-human  { background:#FFFDE7; color:#7A5F00; border-color:#F0C400; font-weight:800; }
+.assign-toggle-btn.active-robot  { background:#EAF1FF; color:#1A56A0; border-color:#7DAFF0; font-weight:800; }

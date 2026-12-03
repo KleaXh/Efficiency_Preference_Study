@@ -1,0 +1,12 @@
+.robot-communicator { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; }
+.robot-content-box { flex:1; min-height:0; background:white; border:1px solid #dde3f0; border-radius:0.55vw; box-shadow:0 0.15vw 0.8vw rgba(0,0,0,0.07); padding:0.7vw 0.85vw; display:flex; flex-direction:column; gap:0.4vw; overflow:hidden; position:relative; }
+.robot-content-box h3 { margin:0; font-size:0.88vw; font-weight:800; color:#1a1a2e; display:flex; align-items:center; gap:0.35vw; flex-shrink:0; }
+.message-container { background:#f8faff; border:1px solid #dde3f0; border-radius:0.45vw; padding:0.45vw 0.65vw; display:flex; align-items:center; gap:0.4vw; flex-shrink:0; }
+.message-container.notification,.message-container.robot-initialized,.message-container.robot-initializing,.message-container.no-message { background:#fffbea; border-color:#ffe082; }
+.message-container p { font-size:0.75vw; font-weight:600; color:#555; margin:0; flex:1; }
+.message-container.notification p,.message-container.robot-initialized p,.message-container.robot-initializing p,.message-container.no-message p { color:#795548; }
+.notification-icon { font-size:0.95vw; flex-shrink:0; }
+.robot-image { position:absolute; bottom:0.6vw; right:0.6vw; width:6.5vw; height:6.5vw; display:flex; justify-content:center; align-items:center; pointer-events:none; }
+.robot-image img { max-width:100%; max-height:100%; object-fit:contain; border-radius:0.4vw; }
+.robot-execution-status { background:#fffbea; border:1px solid #ffe082; border-radius:0.4vw; padding:0.3vw 0.6vw; flex-shrink:0; margin-right:7vw; }
+.robot-execution-status p { font-size:0.72vw; font-weight:600; color:#795548; margin:0; }

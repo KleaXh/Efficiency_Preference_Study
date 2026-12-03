@@ -1,0 +1,206 @@
+/* ══════════════════════════════════════════════
+   App — matches Page 1 & 2 design tokens
+   --accent:  #5a7ef5   --accent2: #43c6ac
+   --border:  #dde3f0   --text:    #1a1a2e
+   --bg-grad: #e8f4fd → #f0fce8
+══════════════════════════════════════════════ */
+
+:root {
+  --accent:  #5a7ef5;
+  --accent2: #43c6ac;
+  --border:  #dde3f0;
+  --surface: #ffffff;
+  --text:    #1a1a2e;
+  --muted:   #555;
+  --green:   #4caf50;
+  --radius:  0.55vw;
+  --shadow:  0 0.15vw 0.8vw rgba(0,0,0,0.07);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ── Root shell ── */
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: linear-gradient(135deg, #e8f4fd 0%, #f0fce8 100%);
+}
+
+/* ── Content area ── */
+.main-panel {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  gap: 0.5vw;
+  padding: 0.5vw;
+  overflow: hidden;
+}
+
+/* ── Left column ── */
+.left-panel {
+  flex: 3.6;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5vw;
+  overflow: hidden;
+}
+
+.top-left-panel {
+  background: var(--surface);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  overflow: visible;
+  flex-shrink: 0;
+  flex: 0 0 auto;  /* size to content, don't stretch */
+}
+
+.bottom-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.5vw;
+  overflow: hidden;
+}
+
+.instruction-content {
+  flex: 1.9;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.robot-communicator-column {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.robot-controls {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5vw;
+  padding: 0.5vw 0.8vw;
+  background: #f8faff;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Right panel ── */
+.right-panel {
+  flex: 0 0 30vw;
+  width: 30vw;
+  min-width: 26vw;
+  max-width: 32vw;
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  padding: 0.35vw;
+  box-sizing: border-box;
+}
+
+/* ── Toggle switch ── */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 2.7vw;
+  height: 1.35vw;
+}
+.switch input { opacity:0; width:0; height:0; }
+.slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: #b0bec5;
+  border-radius: 2vw;
+  transition: background 0.3s;
+}
+.slider:before {
+  content: "";
+  position: absolute;
+  width: 0.85vw; height: 0.85vw;
+  left: 0.25vw; bottom: 0.25vw;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.3s;
+}
+input:checked + .slider { background: var(--green); }
+input:checked + .slider:before { transform: translateX(1.3vw); }
+.switch input:disabled + .slider { cursor: not-allowed; }
+.switch input:disabled:checked + .slider { background: var(--green); }
+
+/* ── Toggle container (robot controls) ── */
+.toggle-container {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 2vw;
+  overflow: hidden;
+  background: #f1f5ff;
+}
+.toggle-option {
+  flex: 0 0 auto;
+  text-align: center;
+  padding: 0.38vw 0.9vw;
+  font-size: 0.72vw;
+  font-weight: 600;
+  color: #555;
+  cursor: pointer;
+  border-radius: 0.5vw;
+  border: 1.5px solid #dde3f0;
+  background: white;
+  transition: background 0.18s, color 0.18s, border-color 0.18s, box-shadow 0.18s;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.toggle-option:hover { border-color: #5a7ef5; color: #5a7ef5; background: #f0f4ff; }
+.toggle-option.active   {
+  background: linear-gradient(135deg, #5a7ef5, #0C447C);
+  color: white; border-color: transparent;
+  box-shadow: 0 2px 8px rgba(12,68,124,0.22);
+}
+.toggle-option.initializing {
+  background: #E3F2FD; color: #1565C0;
+  border-color: #90CAF9; animation: pulse 1.2s infinite;
+}
+.toggle-option.disabled { opacity: 0.38; pointer-events: none; cursor: not-allowed; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+/* ── Question popup ── */
+.question-popup-overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.45);
+  z-index: 1000;
+}
+.question-popup {
+  position: fixed;
+  top: 50%; left: 50%;
+  transform: translate(-50%,-50%);
+  background: white;
+  padding: 1.5vw 2vw;
+  border-radius: var(--radius);
+  box-shadow: 0 0.5vw 2vw rgba(0,0,0,0.18);
+  z-index: 1001;
+  width: 34vw;
+  text-align: center;
+}
+.question-popup h3 { margin-bottom:0.7vw; font-size:1.05vw; color:var(--text); font-weight:700; }
+.question-popup input {
+  width: 100%; padding: 0.45vw; margin: 0.5vw 0;
+  border: 1px solid var(--border); border-radius: 0.35vw;
+  font-size: 0.82vw; box-sizing: border-box;
+}
+.question-popup button {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: white; border: none;
+  padding: 0.45vw 1.2vw; border-radius: 2vw;
+  cursor: pointer; font-weight: 700; font-size: 0.82vw;
+}
+.question-popup button:hover { opacity: 0.88; }
