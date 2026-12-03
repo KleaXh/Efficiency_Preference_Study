@@ -17,7 +17,7 @@ const SCENARIOS = [
 
 const T={accent:"#5a7ef5",accent2:"#43c6ac",text:"#1a1a2e",muted:"#555",border:"#dde3f0",green:"#4caf50",red:"#c00"};
 
-function TopBar({participantId,saveEnabled,handleSaveToggle,testingMode=false,handleTestingToggle,scenarioStartTime=null,onNewParticipant,selectedScenario,setSelectedScenario,onNextRun,completedScenarios,applied,handleApplyToggles,allTasksAssigned,allocationConfirmed,onConfirmAllocation,startRobot,startPressed,robotInitialized,onFinishAll,awarenessScore,scenarioResults={},scenarioOrderLabel=null,trainingOnly=false}) {
+function TopBar({participantId,saveEnabled,handleSaveToggle,testingMode=false,handleTestingToggle,scenarioStartTime=null,onNewParticipant,selectedScenario,setSelectedScenario,onNextRun,completedScenarios,applied,handleApplyToggles,allTasksAssigned,allocationConfirmed,onConfirmAllocation,startRobot,startPressed,robotInitialized,onFinishAll,scenarioResults={},scenarioOrderLabel=null,trainingOnly=false}) {
   const done = completedScenarios||new Set();
   const doneCount = trainingOnly
     ? [...done].filter(s=>["T1","T2","T3"].includes(s)).length
@@ -71,7 +71,6 @@ function TopBar({participantId,saveEnabled,handleSaveToggle,testingMode=false,ha
           <label className="switch"><input type="checkbox" checked={testingMode} onChange={handleTestingToggle}/><span className="slider round"/></label>
           {scenarioStartTime&&<span style={{fontSize:"0.62vw",fontWeight:600,color:T.muted,background:"#F0F3FA",padding:"0.1vw 0.45vw",borderRadius:"2vw",border:"1px solid #dde3f0"}}>🕐 Started {scenarioStartTime}</span>}
           {testingMode&&<span style={{fontSize:"0.62vw",fontWeight:700,color:"#8a5a00",background:"#FFF3D6",padding:"0.08vw 0.4vw",borderRadius:"2vw",border:"1px solid #E8C468"}}>🧪 skip enabled</span>}
-          {awarenessScore>0&&<span style={{fontSize:"0.7vw",fontWeight:500,color:"#3C3489",background:"#EEEDFE",padding:"0.1vw 0.45vw",borderRadius:"2vw"}}>⭐ {awarenessScore} pts</span>}
           {onNewParticipant&&<button onClick={onNewParticipant} style={{padding:"0.28vw 0.65vw",fontSize:"0.68vw",fontWeight:600,background:"#fff3e0",color:"#e65100",border:"1px solid #ffcc80",borderRadius:"2vw",cursor:"pointer"}}>🔄 New Participant</button>}
         </div>
       </div>

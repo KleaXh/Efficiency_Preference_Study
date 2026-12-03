@@ -23,21 +23,6 @@ function buildDeps(tasks,taskDeps){
   return deps;
 }
 
-// ── Seeded tie-break shuffle ────────────────────────────────────────────────
-// Randomises the ORDER two independent, equally-ready tasks get offered in —
-// e.g. whether Hospital_base or Triangle comes first when both have zero
-// dependencies and either is a perfectly valid starting point. This NEVER
-// touches which agent a task is assigned to (that's wTime/wPref, completely
-// separate) and NEVER violates a real dependency (a task can only become a
-// tie-break candidate once its actual prerequisites — checked independently
-// via the deps map — are already finished). It only decides which of several
-// simultaneously-valid options is offered first.
-//
-// Deterministic hash → seeded PRNG, so it's reproducible (auditable from
-// participantId+scenarioId alone, not opaque randomness) and STABLE across
-// page refreshes / re-polls within the same participant's same scenario run
-// — it only changes if the participant or the scenario changes, so a
-// mid-scenario reload can't reshuffle a run out from under someone.
 function hashSeed(str){
   let h = 2166136261;
   for(let i=0;i<str.length;i++){
@@ -55,11 +40,6 @@ function mulberry32(seed){
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-// Shuffles a list of task ids using a seed string (e.g. "P010|C"). Same seed
-// always produces the same permutation — different participant or different
-// scenario, different permutation. Used purely as a tie-break list, never as
-// the dependency graph itself (see simulate()/computeOptimalAllocation: the
-// actual precedence constraints are enforced separately via the deps map).
 function seededShuffle(ids, seedStr){
   const rnd = mulberry32(hashSeed(seedStr));
   const arr = ids.slice();
@@ -70,14 +50,6 @@ function seededShuffle(ids, seedStr){
   return arr;
 }
 function simulate(alloc,order,deps,id2t){
-  // Opportunistic list-scheduling: each agent (Human/Robot) always works on the
-  // highest-priority task assigned to them whose dependencies are already
-  // finished — NOT necessarily the next task in `order`. If an agent's
-  // "next" task is blocked (waiting on the other agent), it skips ahead to
-  // any independent/ready task instead of idling — e.g. Museum, which has
-  // no dependency, fills otherwise-wasted wait time in Scenarios A/B.
-  // `order` (topological) still supplies the tie-break priority so behaviour
-  // stays deterministic and dependency-respecting.
   const priority={}; order.forEach((id,i)=>{priority[id]=i;});
   const remaining=new Set(order);
   const finish={},af={Human:0,Robot:0};
@@ -102,15 +74,6 @@ function simulate(alloc,order,deps,id2t){
       }
       if(best===null) continue;
       const t=id2t[best],dd=bestDd,s=Math.max(af[a],dd);
-      // Use the realistic, restored human time where available (same time
-      // model computeOptimalAllocation's internal search already uses) —
-      // NOT the shorter baseline time_human alone. Using a different, faster
-      // time model here than the one the allocation decision was actually
-      // made with caused every REPORTED metric (makespan, efficiency ratio,
-      // time-violation %) to silently disagree with the real decision —
-      // e.g. a more human-heavy allocation could be mis-reported as faster
-      // than it actually runs, purely because this function underestimated
-      // human task time while the allocator itself did not.
       const tH = a==="Human" ? (Number(t.time_human_real || t.time_human)||0) : (Number(t.time_robot)||0);
       finish[best]=s+tH;
       af[a]=finish[best];
@@ -122,44 +85,7 @@ function simulate(alloc,order,deps,id2t){
   return Math.max(...Object.entries(finish).filter(([id])=>id2t[id]?.name!=="Inspection").map(([,v])=>v));
 }
 
-// ── Optimal makespan allocation for the flexible task set ──────────────────
-// Finds the Human/Robot split that minimises total collaboration time, using
-// the SAME opportunistic scheduler as simulate() (so dependencies are
-// respected and an idle agent can fill gaps with an independent task).
-//
-// For up to 20 flexible tasks this brute-forces EVERY possible 2^n split and
-// returns the true global optimum — not a local optimum from a biased
-// starting point, and never influenced by task-ID/spreadsheet order. This
-// runs in well under a second (typed-array inner loop) for the task counts
-// this study uses (~18 flexible tasks → 262,144 combinations).
-//
-// For larger task sets (future-proofing, if more tasks are ever added past
-// the brute-force threshold) it falls back to a multi-start hill-climb,
-// which is still meaningfully better than a single greedy start.
 function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0.0, prefScores={}, msCeiling=null, minHighPrefOnRobot=0, protectMaxScore=false, avoidMask=null){
-  // ─────────────────────────────────────────────────────────────────────────
-  // UNIFIED allocation engine used by ALL scenarios (A, B, C).
-  //
-  // For every possible Human/Robot split of the flexible tasks, compute a
-  // WEIGHTED COST for that split:
-  //
-  //   For each flexible task assigned to Human:
-  //     cost_H = wTime × T̄_H  +  wPref × (1 - pref/8)
-  //   For each flexible task assigned to Robot:
-  //     cost_R = wTime × T̄_R  +  wPref × 0.5
-  //
-  //   total_cost(split) = Σ cost_of_assigned_agent for each flexible task
-  //                     + makespan_penalty (time to finish everything)
-  //
-  // The split with the lowest total_cost wins.
-  //
-  // Scenario A: wTime=1.0, wPref=0.0 → pure makespan minimisation
-  // Scenario B: wTime=0.8, wPref=0.2 → 80% time, 20% preference
-  // Scenario C: wTime=0.4, wPref=0.6 → 40% time, 60% preference
-  //
-  // T̄_R = task.time_robot from Excel
-  // pref = participant score 0-8 (high = human wants it = low human cost)
-  // ─────────────────────────────────────────────────────────────────────────
   const n = N.length;
   if(n === 0) return {...base};
 
@@ -205,33 +131,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
       return best===-1 ? null : {best,bestDd};
     };
 
-    // ── Unified weighted cost — brute force over all splits ──────────────
-    //
-    // For every possible split, compute a COMBINED COST:
-    //
-    //   cost(split) = wTime  × normalised_makespan
-    //               + wPref  × normalised_preference_violation
-    //
-    // Both components normalised to [0,1] across all splits so weights are real.
-    //
-    // normalised_makespan:
-    //   The simulated parallel makespan for this split, scaled so the fastest
-    //   split = 0 and the slowest = 1.
-    //   → wTime=1.0 (A): only makespan matters — picks fastest split.
-    //
-    // normalised_preference_violation:
-    //   For each task assigned to Robot: violation = score/8
-    //   (high score → human wanted it → high violation if given to robot)
-    //   For each task assigned to Human: violation = (8-score)/8
-    //   (low score → human didn't want it → high violation if kept by human)
-    //   Sum across all flexible tasks, scaled to [0,1].
-    //   → wPref=0.2 (B): 20% of cost comes from preference violations.
-    //     High-scored tasks pull toward human even if slightly slower.
-    //   → wPref=0.6 (C): 60% preference — more high-scored tasks move to human.
-    //
-    // Result: A=fastest, B=mostly fast but protects preferred tasks,
-    //         C=equally time and preference, D=pure preference (separate logic).
-    //
     const total = 1<<n;
 
     // Pass 1: collect raw makespan and preference violation for every split
@@ -240,12 +139,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
     const highPrefOnRobot = new Int16Array(total); // count of robot tasks scored ≥4, per mask
     const maxScoreOnRobot = new Int16Array(total);  // count of robot tasks scored ==8 (the participant's absolute top preference), per mask
     const minScoreOnHuman = new Int16Array(total);  // count of HUMAN tasks scored ==0 (the participant's absolute bottom preference) — symmetric counterpart to maxScoreOnRobot
-    // Per-agent finish time for every split — lets Pass 2 prefer the most
-    // BALANCED split whenever two splits tie on cost, instead of picking
-    // arbitrarily (whichever mask happens to be enumerated first). This is
-    // what guarantees Scenario A never settles for "technically fastest but
-    // one agent idle/finished long before the other" when an equally-fast,
-    // better-balanced alternative exists.
     const humanFinishArr = new Float64Array(total);
     const robotFinishArr = new Float64Array(total);
 
@@ -267,10 +160,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
       humanFinishArr[mask]=afH;
       robotFinishArr[mask]=afR;
 
-      // Robot score sum: total preference score of robot-assigned flexible tasks.
-      // Lower = better (robot has low-scored tasks = human kept preferred ones).
-      // This is what wPref minimises in B and C.
-      // For A (wPref=0, empty prefScores) this is computed but never used.
       let rss=0, highPrefCount=0, maxScoreCount=0, minScoreHumanCount=0;
       for(let k=0;k<n;k++){
         if((mask>>k)&1){
@@ -300,27 +189,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
     const msRange=msMax-msMin||1;
     const pvRange=pvMax-pvMin||1;
 
-    // Pass 2: pick the best mask.
-    //
-    // Mode A (msCeiling=null, minHighPrefOnRobot=0): plain weighted blend,
-    //   tie-broken toward the most BALANCED split (see below). wPref=0 for
-    //   Scenario A (pure minimum makespan); B uses this too.
-    //
-    // Mode C (msCeiling=null, minHighPrefOnRobot=1): same weighted blend,
-    //   but restricted to splits where the robot keeps at least one
-    //   human-preferred (score ≥4) task — see the constrained branch below.
-    //   This guarantees C is never identical to D (D only ever takes
-    //   score 0-3 tasks), while still choosing the cheapest such split.
-    //
-    // Mode B/C-floor (msCeiling set): CURRENTLY UNUSED — kept for reference.
-    //   An earlier version of B/C used this instead of the weighted blend:
-    //   a hard efficiency-floor constraint (only consider splits within
-    //   msCeiling) + pure preference-minimisation among eligible splits.
-    //   It guaranteed B/C could never coincide with D, but produced fewer
-    //   robot tasks than felt right in practice, so it was reverted back to
-    //   the softer weighted blend below. computeAllocation no longer passes
-    //   a non-null msCeiling — this branch is only reachable if a future
-    //   caller opts back into it.
     let bestMask=-1;
     if(msCeiling !== null){
       let bestPv=Infinity, bestMs=Infinity;
@@ -339,32 +207,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
       }
     } else {
       let bestCost=Infinity, bestPvTie=Infinity, bestImbalance=Infinity;
-      // When minHighPrefOnRobot > 0 (Scenario C), only consider masks that
-      // send at least that many human-preferred (score ≥4) tasks to the
-      // robot anyway, for the sake of time efficiency. This guarantees C's
-      // robot set always includes at least one task D would NEVER assign to
-      // the robot (D only ever takes score 0-3) — so C can never collapse
-      // into D's exact choice, while still picking the lowest-cost option
-      // among the allocations that satisfy this.
-      //
-      // When protectMaxScore is true (B and C), NEVER consider a mask that
-      // assigns any score-8 (the participant's single strongest preference
-      // value) task to the robot, OR keeps any score-0 (their single
-      // strongest "robot should do this" value) task on the human. Without
-      // this, a task where one agent is dramatically faster can end up
-      // ALWAYS assigned to that agent regardless of score — even at the
-      // most extreme possible preference value — which means every
-      // participant would see an identical outcome for that task no matter
-      // how they scored it. This guarantees a participant's two strongest,
-      // most unambiguous choices are never silently overridden purely by a
-      // time saving, so real inter-participant variation always shows up on
-      // at least the most strongly preferred/dispreferred tasks.
-      // avoidMask (Scenario C only): the exact split Scenario B would have
-      // picked for this same participant. Skipping it here is the B-vs-C
-      // counterpart of the minHighPrefOnRobot guard above — without it nothing
-      // stops the 80/20 and 40/60 blends from landing on the identical split
-      // when the cost landscape doesn't pull them apart enough (confirmed
-      // happening for real participants — B and C came back byte-identical).
       let sawAnyConstrained = false;
       for(let mask=0;mask<total;mask++){
         if(minHighPrefOnRobot>0 && highPrefOnRobot[mask]<minHighPrefOnRobot) continue;
@@ -375,12 +217,6 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
         const cost = wTime*((makespans[mask]-msMin)/msRange)
                    + wPref*((prefViols[mask]-pvMin)/pvRange);
         const imbalance = Math.abs(humanFinishArr[mask]-robotFinishArr[mask]);
-        // Tie-break chain: (1) lowest cost, (2) lowest preference violation,
-        // (3) most BALANCED finish times between the two agents. Step (3) is
-        // what stops the algorithm from arbitrarily settling on a technically
-        // tied-for-fastest split where one agent finishes long before the
-        // other — among equally good options, it explicitly prefers the one
-        // that keeps both operators genuinely busy for a similar duration.
         if(cost<bestCost ||
            (cost===bestCost && prefViols[mask]<bestPvTie) ||
            (cost===bestCost && prefViols[mask]===bestPvTie && imbalance<bestImbalance)){
@@ -402,32 +238,7 @@ function computeOptimalAllocation(N, base, id2t, order, deps, wTime=1.0, wPref=0
         }
       }
 
-      // ── Near-optimal balance pass (Scenario A / pure time-optimisation only) ──
-      // With continuous, real-valued task durations, two splits are almost
-      // NEVER exactly cost-tied, so the imbalance tie-break above (line ~332)
-      // essentially never fires in practice — Scenario A always settles on
-      // the single global-minimum-makespan split even when a split that is
-      // marginally slower (a fraction of a percent) would keep both agents
-      // busy far more evenly and avoid one agent sitting idle for tens of
-      // seconds while the other finishes the fixed human-only tail
-      // (Bridge_rod_placement / Wheel_screw / Inspection).
-      //
-      // This only runs when wPref===0 (i.e. genuinely Scenario A, not B/C
-      // which already blend in preference and have their own constraints) —
-      // B/C/D are untouched. Among all splits whose makespan is within a
-      // small tolerance of the TRUE minimum makespan (so it's still,
-      // correctly, "the fast option" — not a materially slower one), pick
-      // whichever is most BALANCED between Human and Robot finish times.
-      // This keeps A's identity as a time-optimised scenario (per the study
-      // design, "100% time-based optimisation") while no longer forcing the
-      // single most lopsided global optimum onto every participant when a
-      // near-identical-speed, much-better-balanced alternative exists.
       if(wPref === 0){
-        // Scenario A balance pass: among all splits within 3% of the true
-        // minimum makespan, prefer the one where human and robot finish at
-        // the most similar time. A stays pure time-optimised; this just
-        // avoids arbitrarily picking a technically-tied fastest split where
-        // one agent is done long before the other.
         const msTolerance = Math.max(msMin * 0.03, 2); // 3% of optimal, floor 2s
         let bestBalMask = bestMask, bestBalImbalance = Infinity, bestBalMs = Infinity;
         for(let mask=0;mask<total;mask++){
@@ -502,17 +313,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
   const flex  = tasks.filter(t => !t.fixedToHuman);
   const id2t  = Object.fromEntries(tasks.map(t => [t.id, t]));
   const deps  = buildDeps(tasks, taskDeps);
-  // IMPORTANT: this `order` feeds the brute-force cost/makespan search
-  // (computeOptimalAllocation) and simulate()'s reported makespan — it must
-  // stay the plain, deterministic topoSort output, NOT shuffled. Confirmed
-  // by testing: shuffling it here changed Scenario A's chosen allocation
-  // between participants (it must be identical for everyone, since A never
-  // looks at preference), because the internal ready-task tie-break during
-  // cost EVALUATION is order-sensitive, not just cosmetic. The participant-
-  // visible order randomisation lives only in the live UI/queue layer
-  // (nextHumanTask, the initial-task pick, and the robot queue send) —
-  // applied AFTER the allocation is already fully and deterministically
-  // decided, so it can never change who does what or any reported metric.
   const order = topoSort(tasks, deps);
   const pref  = t => { const s = taskScores[t.id]; return s !== undefined ? Number(s) : 4; };
   const base  = Object.fromEntries(fixed.map(t => [t.id, "Human"]));
@@ -527,10 +327,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
     const R3 = new Set(["Hospital_base","Snap_buttom","Museum",
       "Hospital_green_screw",
       "Wheel_holder_brown_screw","Wheel_holder_blue_screw"]);
-    // Hospital_orange_screw intentionally left OUT of R3 (robot's set) so it
-    // goes to the human — T3 is meant to demonstrate genuine collaboration,
-    // and the human should experience at least one regular (screwdriver)
-    // screwing task here too, not just the always-fixed locking screw.
     return tasks.map(t => ({...t,
       assignedTo: (!t.fixedToHuman && R3.has(t.name))?"Robot":"Human",
       sliderValue: (!t.fixedToHuman && R3.has(t.name))?10:0,
@@ -540,11 +336,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
   // ── Scenario D: pure preference threshold ───────────────────────────────
   // Score 0-3 → Robot.  Score 4-8 → Human.  No time consideration.
   if(scenarioId === "D"){
-    // Score 0-3 → Robot (8 tasks: 0,0,1,1,2,2,3,3).
-    // Score 4-8 → Human.
-    // Fixed-to-human tasks always stay Human.
-    // 0-3 represents tasks the human actively does not want to do.
-    // 4+ represents neutral to preferred tasks — stay with human.
     return tasks.map(t => {
       if(t.fixedToHuman) return {...t, assignedTo:"Human", sliderValue:0};
       const score = taskScores[t.id] !== undefined ? Number(taskScores[t.id]) : 5;
@@ -557,24 +348,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
   // ── Helper: preference score map by task ID ─────────────────────────────
   const prefById = Object.fromEntries(flex.map(t => [t.id, pref(t)]));
 
-  // ══════════════════════════════════════════════════════════════════════
-  // SCENARIOS A, B, C — minimum makespan (A) / weighted time-preference
-  // blend (B, C). SCENARIO D — pure preference threshold (handled above).
-  //
-  // BASELINE: ms_all_human = how long assembly takes if human does ALL tasks.
-  //   This is the reference — robot adds value by reducing this time.
-  //
-  // SCENARIO A: minimise makespan, unconstrained. No preference considered.
-  //   This gives ms_A, the fastest possible time.
-  //
-  // SCENARIOS B & C: soft weighted-cost blend (see Step 3 below) —
-  //   cost(split) = wTime × norm(makespan) + wPref × norm(preference cost).
-  //   B = 80% time / 20% preference. C = 40% time / 60% preference, with an
-  //   added constraint (Step 3) guaranteeing C never collapses onto D.
-  //
-  // SCENARIO D: pure preference threshold — score 0-3 → Robot, score 4-8 →
-  //   Human. No time consideration at all.
-  // ══════════════════════════════════════════════════════════════════════
 
   // Step 1: compute all-human makespan (robot does nothing)
   // This is the denominator for efficiency measurement.
@@ -592,28 +365,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
       sliderValue:allocA[t.id]==="Robot"?10:0}));
   }
 
-  // Step 3: Scenarios B and C — normalised weighted cost (soft blend)
-  //
-  // cost(split) = wTime × norm(makespan) + wPref × norm(robot_score_sum)
-  // Both components normalised to [0,1] across all possible splits, so the
-  // weights genuinely mean what they say (80/20, 40/60).
-  //
-  // B (wTime=0.8, wPref=0.2): 80% of the decision is time, 20% preference.
-  // C (wTime=0.4, wPref=0.6): 40% of the decision is time, 60% preference.
-  //
-  // Reverted from the efficiency-floor-constrained version (hard time
-  // ceiling + pure preference-minimisation within it) back to this softer
-  // blend per direct feedback — the floor version's allocations felt worse
-  // in practice, even though it guaranteed C could never coincide with D.
-  //
-  // C-only distinctness guard: with realistic (slower) human times, the
-  // soft blend for C can converge onto the SAME split as D (or something
-  // barely different from it) — both end up wanting the robot to take the
-  // low-scored tasks, so there's nothing left pulling them apart. Force C
-  // to keep at least one human-preferred (score ≥4) task on the robot
-  // anyway, purely for time efficiency — this is a real, deliberate
-  // trade-off C makes that D never would, keeping the two meaningfully
-  // distinct without changing B or reintroducing the hard floor mechanism.
   const wTime = scenarioId==="B" ? 0.80 : 0.40;
   const wPref = scenarioId==="B" ? 0.20 : 0.60;
   // Keep minHighPrefOnRobot=1 for C — just enough to guarantee C never
@@ -621,26 +372,12 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
   // but the actual spread comes naturally from the 40/60 weights.
   const minHighPrefOnRobot = scenarioId==="C" ? 1 : 0;
 
-  // B-vs-C distinctness guard (Scenario C only): compute what B would have
-  // picked for this same participant (same call B itself makes — 80/20,
-  // protectMaxScore on, no extra constraint), then forbid C's search from
-  // landing on that exact split. Confirmed against real participant data
-  // that without this, B and C can come back byte-identical (they did for
-  // one of the first 9 participants) — this is the same kind of guard
-  // already in place to keep C from collapsing onto D, just aimed at B
-  // instead. One-directional (only C is constrained, B is untouched) so
-  // B's own definition/behaviour never changes.
   let avoidMask = null;
   if(scenarioId === "C"){
     const allocB = computeOptimalAllocation(N, base, id2t, order, deps, 0.80, 0.20, prefById, null, 0, false); // pure 80/20, no hard locks
     avoidMask = N.reduce((acc, id, k) => allocB[id]==="Robot" ? (acc | (1<<k)) : acc, 0);
   }
 
-  // Neither B nor C use protectMaxScore — both are pure weighted blends.
-  // The weights themselves (80/20 for B, 40/60 for C) naturally pull
-  // high-scored tasks toward the human without hard-locking anything.
-  // Only the minHighPrefOnRobot=1 guard on C remains, just to ensure
-  // C never fully collapses onto D.
   const protectMaxScore = false;
   const allocBC = computeOptimalAllocation(N, base, id2t, order, deps, wTime, wPref, prefById, null, minHighPrefOnRobot, protectMaxScore, avoidMask);
 
@@ -649,11 +386,6 @@ function computeAllocation(tasks, taskScores, scenarioId, taskDeps, cachedTrueOp
 }
 
 
-// Computes the TRUE optimal (Scenario A) makespan for this participant's
-// actual task times — the correct reference baseline for "how much slower
-// than optimal was this allocation". Expensive (~1s, full brute force over
-// 2^18 splits) — callers should compute this ONCE per participant/session
-// and cache it, not call it on every scenario.
 function computeTrueOptimalMakespan(tasks, taskDeps, participantId="") {
   const fixed = tasks.filter(t => t.fixedToHuman);
   const flex  = tasks.filter(t => !t.fixedToHuman);
@@ -692,13 +424,6 @@ function computeMetrics(allocatedTasks, taskScores, scenarioId, taskDeps, trueOp
   const chosenAlloc = Object.fromEntries(allocatedTasks.map(t => [t.id, t.assignedTo]));
   const chosenMS    = simulate(chosenAlloc, order, deps, id2t);
 
-  // Optimal makespan: the TRUE global optimum (Scenario A's brute-force
-  // result) when the caller supplies it — this is the only reference that
-  // accounts for dependency/parallelism structure correctly. Falls back to
-  // a rough per-task greedy guess if the true value isn't available yet
-  // (e.g. before it's been cached for this participant), which can produce
-  // misleadingly negative "time violation" numbers since it's not a real
-  // optimum — a well-scheduled allocation can beat a naive greedy guess.
   const base = Object.fromEntries(
     allocatedTasks.filter(t => t.fixedToHuman).map(t => [t.id, "Human"])
   );
@@ -749,7 +474,6 @@ function App({
     setTimeEffLoss(null);
     setTimePenaltySec(null);
     setOptimalMS(null);
-    setAwarenessScore(0);
     setInspectionErrors(0);
     setPendingInspections(new Set());
     setConfirmedInspections(new Set());
@@ -829,10 +553,6 @@ function App({
   const [taskDependencies, setTaskDependencies] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [currentHumanStep, setCurrentHumanStep] = useState(0);
-  // FIX BUG 1+2: track the ready task by name (from backend), not by array index.
-  // The backend's get_current_human_task() skips blocked tasks and returns the
-  // first task whose dependencies are satisfied — enabling out-of-order execution
-  // and true parallelism (e.g. Robot can do Museum while Human does Hospital base).
   const [currentHumanTaskName, setCurrentHumanTaskName] = useState(null);
   const [finished, setFinished] = useState(false);
   const [currentRobotTask, setCurrentRobotTask] = useState(null);
@@ -852,7 +572,6 @@ function App({
   const [startPressed, setStartPressed] = useState(false);
   const [robotPaused, setRobotPaused] = useState(false);
   const [robotFinished, setRobotFinished] = useState(false);
-  const [awarenessScore, setAwarenessScore]     = useState(0);
   const [inspectionErrors, setInspectionErrors] = useState(0);
   const [msAllHumanBaseline, setMsAllHumanBaseline] = useState(null); // items found wrong during inspection
   // Inspection popup state — lifted out of HumanInstruction so it survives
@@ -884,7 +603,6 @@ function App({
     } catch { return new Set(); }
   });
 
-  const [gameVisible, setGameVisible] = useState(false);
   const [scenarioResults, setScenarioResults] = useState({});
 
   // Clear inspection state whenever a new participant starts (participantIdProp changes)
@@ -920,19 +638,7 @@ function App({
   // Tracks which robot-finished tasks we've already timed/logged, so repeated
   // polling doesn't re-log the same completion or reset the "last finished" time.
   const robotTimedTasksRef = React.useRef(new Set());
-  // Caches the TRUE optimal (Scenario A) makespan for this participant —
-  // computed once (on whichever scenario is applied first) and reused as the
-  // accurate reference for every other scenario's "Time vs Optimal" metric,
-  // instead of paying the ~1s brute-force cost again or falling back to a
-  // rough greedy guess that can produce nonsensical negative percentages.
   const trueOptimalMsRef = React.useRef(null);
-  // Records the ACTUAL measured duration of every completed task this run
-  // (not the planned/estimated time from tasks.xlsx) — taskName -> seconds.
-  // Computed as the delta between this task's finish and the same agent's
-  // previous task finish (or scenario start, for the agent's first task).
-  // Sent to the backend so both the per-participant log AND the master log
-  // can show real "how long did THIS task actually take" data, not just the
-  // pre-experiment estimate.
   const taskActualDurationsRef = React.useRef({});
   const lastAgentFinishRef = React.useRef({ Human: 0, Robot: 0 });
   const [prefSatisfaction,   setPrefSatisfaction]   = useState(null);
@@ -1059,8 +765,6 @@ function App({
         axios.get("http://127.0.0.1:8000/robot/pause"),
         axios.get("http://127.0.0.1:8000/robot/pause_processing")
       ]);
-      console.log("✅ Pause response:", pauseResponse.data);
-      console.log("✅ Pause processing response:", pauseProcessingResponse.data);
     } catch (error) {
       console.error("❌ Pause failed:", error);
       // Revert the state if pause failed
@@ -1078,8 +782,6 @@ function App({
         axios.get("http://127.0.0.1:8000/robot/resume"),
         axios.get("http://127.0.0.1:8000/robot/resume_processing")
       ]);
-      console.log("✅ Resume response:", resumeResponse.data);
-      console.log("✅ Resume processing response:", resumeProcessingResponse.data);
     } catch (error) {
       console.error("❌ Resume failed:", error);
       // Revert the state if resume failed
@@ -1098,7 +800,6 @@ function App({
       const response = await axios.post("http://127.0.0.1:8000/robot/initialize", {
         taskMode: taskMode
       });
-      console.log("✅ Initialize robot response:", response.data);
       
       if (response.data.status === "success") {
         setRobotMessage(response.data.message || "✅ Robot initialized and ready");
@@ -1131,9 +832,6 @@ function App({
     });
     setTaskBlockMapping(mapping);
     
-    console.log("🔍 Task order changed in App.js:", newOrder.map(t => t.name));
-    console.log("🔍 Block order changed in App.js:", blockOrder.map(b => b.name));
-    console.log("🔍 Task to block mapping:", mapping);
   };
 
   // Helper function to find which block a task belongs to
@@ -1201,20 +899,9 @@ function App({
 
   const humanTasks = tasks.filter((t) => t.assignedTo === "Human");
 
-  // FIX BUG 1+2: currentInstruction is now driven by currentHumanTaskName
-  // (set from backend's get_current_human_task), NOT by currentHumanStep index.
-  // This means: if Hospital base is blocked waiting on the robot, the frontend
-  // automatically shows Museum (or any other dependency-free human task) instead
-  // of locking the human in place. currentHumanStep is kept only for the
-  // graphical progress bar in GraphicalTaskSequence.
   const currentInstruction = useMemo(() => {
     if (!robotStarted || humanTasks.length === 0 || finished) return null;
 
-    // BUG 1 FIX: always compute the finished-set first and use it as a guard
-    // in BOTH the primary and fallback paths. Without this, the primary path
-    // could show a task whose name the backend returned but that was already
-    // completed (e.g. Bridge roof shown again after being done) due to a brief
-    // window where human_assigned_tasks still contains it.
     const allFinishedLower = new Set(
       (finishedTasks?.all_finished || []).map(n => n.trim().toLowerCase())
     );
@@ -1258,19 +945,11 @@ function App({
 
   // Debug: Log humanTasks order when it changes
   useEffect(() => {
-    console.log("Human tasks order:", humanTasks.map(t => ({ id: t.id, name: t.name })));
   }, [humanTasks]);
 
   // Debug: Log current instruction when it changes
   useEffect(() => {
     if (currentInstruction) {
-      console.log("Current instruction:", {
-        taskId: currentInstruction.id,
-        taskName: currentInstruction.name,
-        step: currentHumanStep,
-        totalTasks: humanTasks.length,
-        isLast: currentInstruction.isLast
-      });
     }
   }, [currentInstruction, currentHumanStep, humanTasks.length]);
 
@@ -1279,14 +958,12 @@ function App({
     fetch("http://localhost:8000/tasks")
       .then((res) => res.json())
       .then((data) => {
-        console.log("Fetched tasks:", data);
         const updatedTasks = data.map(t => ({
           ...t,
           assignedTo: t.fixedToHuman ? "Human" : "Unassigned",
           sliderValue: t.fixedToHuman ? 8 : 4
         }));
         setTasks(updatedTasks);
-        console.log("Updated tasks with fixedToHuman:", updatedTasks);
       })
 
       .catch((err) => {
@@ -1299,12 +976,6 @@ function App({
   }, []);
 
 
-  // Poll robot execution message only — dependency blocking is handled
-  // exclusively by fetchExecutionState which checks all_finished_tasks.
-  // Removed: check-human-dependency and check-robot-dependency calls that
-  // were setting currentTaskBlocked based on backend task pointer (wrong —
-  // caused glitching because backend advances pointer when robot STARTS a
-  // dep task, not when it FINISHES).
   useEffect(() => {
     const interval = setInterval(() => {
       if (!robotStarted) return;
@@ -1325,8 +996,6 @@ function App({
     try {
       const response = await axios.get("http://127.0.0.1:8000/get-execution-state");
 
-      console.log("🔍 Debug: Robot Assigned Tasks:", response.data.robot_assigned_tasks);
-      console.log("🔍 Debug: All Finished Tasks:", response.data.all_finished_tasks);
 
       const allTasks = tasks;
       const allFinished = response.data.all_finished_tasks.map(t => t.trim().toLowerCase());
@@ -1349,15 +1018,7 @@ function App({
         })
         .map(task => task.name);
 
-      console.log("🔍 Debug: Human Finished Tasks:", humanFinishedTasks);
-      console.log("🔍 Debug: Robot Finished Tasks:", robotFinishedTasks);
 
-      // Merge backend state with frontend-tracked completions.
-      // We NEVER replace human_finished — that list is owned by the frontend
-      // (updated immediately in nextHumanTask on each click). Replacing it
-      // would wipe completedTaskNames and prevent inspection popups from firing.
-      // We DO accept robot_finished from the backend (only source of truth for robot).
-      // all_finished is used for dependency checks only — safe to replace.
       setFinishedTasks(prev => {
         // Merge human_finished: keep all locally tracked + add any from backend
         const prevHuman = new Set(prev.human_finished || []);
@@ -1403,14 +1064,6 @@ function App({
           });
           setRobotTimeS(elapsedNow);
         }
-        // Fire inspection for newly robot-finished triggerable tasks (experiment only).
-        // When robot completes a screw task, ask human to CHECK the result:
-        //   "Is the colour correct? Is it flush?"
-        // The popup appears on the human's screen so they can verify robot's work.
-        // Combined groups (e.g. both hospital screws) only fire once ALL of
-        // their sub-tasks are finished — so the human gets ONE popup covering
-        // both screws instead of two separate ones.
-        // Only fires in A/B/C/D — inspections disabled during training.
         if (!trainingOnly) {
           const allFinishedLower = new Set(allFinished.map(x => x.trim().toLowerCase()));
           robotFinishedTasks.forEach(name => {
@@ -1455,19 +1108,6 @@ function App({
         setRobotWaitingForHuman(null);
       }
 
-      // ── TASK DISPLAY FIX ──────────────────────────────────────────────────
-      // Do NOT update currentHumanTaskName here. The polling loop runs every
-      // 2 seconds and was silently jumping the display to whatever task the
-      // backend thought was ready — without waiting for the human to click Next.
-      // currentHumanTaskName is now owned exclusively by the frontend:
-      //   • Set to the first human task when Start is pressed (see startRobot)
-      //   • Advanced only when the human clicks Next (see nextHumanTask)
-      //   • Reset to null on scenario change or restart
-      //
-      // We DO update the blocked/dependency warning on every poll.
-      // This checks whether the CURRENTLY DISPLAYED task has unmet deps
-      // (e.g. Hospital_big_top shown but Hospital_base robot not done yet).
-      // The Next button is disabled while blocked — human must wait.
       if (currentHumanTaskName) {
         const taskDeps = response.data.task_dependencies || {};
         // Case-insensitive lookup: backend key may differ in case from frontend name
@@ -1488,18 +1128,6 @@ function App({
         });
 
         if (unmetRobotDeps.length > 0) {
-          // ── LIVE RE-SCAN: before locking into a blocked/waiting state,
-          // check whether a DIFFERENT human task has become ready in the
-          // meantime. currentHumanTaskName is only ever chosen once (on the
-          // previous Next click) — if the robot clears a different task's
-          // dependency sooner than the one on screen, the display used to
-          // stay locked on the original, stuck task while the human sat
-          // idle watching ITS specific blocker clear, even though another
-          // task was fully doable the whole time. This runs every poll
-          // (~2s), so a newly-ready task gets picked up almost immediately.
-          // Only ever switches to a task that's genuinely ready right now —
-          // never changes WHICH agent a task belongs to, and never skips
-          // ahead of a task that's still itself blocked.
           const doneNamesLower = new Set(allFinished.map(n => n.trim().toLowerCase()));
           const currentLower = currentHumanTaskName.trim().toLowerCase();
           // Same seeded tiebreak as elsewhere, in case more than one other
@@ -1575,7 +1203,6 @@ function App({
   useEffect(() => {
     // Don't start polling if all tasks are completely finished
     if (areAllTasksFinished) {
-      console.log("Skipping execution state polling - all tasks finished");
       return;
     }
     
@@ -1751,14 +1378,12 @@ function App({
     fetch("http://localhost:8000/tasks")
       .then((res) => res.json())
       .then((data) => {
-        console.log("Reloaded tasks after reset:", data);
         const updatedTasks = data.map(t => ({
           ...t,
           assignedTo: t.fixedToHuman ? "Human" : "Unassigned",
           sliderValue: t.fixedToHuman ? 8 : 4
         }));
         setTasks(updatedTasks);
-        console.log("Reset tasks with initial assignments:", updatedTasks);
       })
       .catch((err) => {
         console.error("❌ Error reloading tasks after reset:", err);
@@ -1797,7 +1422,6 @@ function App({
   }, []);
 
   const showQuestion = useCallback(() => {
-    console.log("showQuestion called - showing popup");
     const randomTask = secondaryTasks[Math.floor(Math.random() * secondaryTasks.length)];
     setCurrentTask(randomTask);
     setUserAnswer("");
@@ -1819,7 +1443,6 @@ function App({
     // Prevent changing tasks that are fixed to Human
     const targetTask = tasks.find((task) => task.id === taskId);
     if (targetTask && targetTask.fixedToHuman) {
-      console.log(`Task ${taskId} is fixed to Human and cannot be modified.`);
       return;
     }
 
@@ -1831,10 +1454,6 @@ function App({
   };
 
 
-  // Participant ID is only claimed when:
-  //   1. Experimenter toggles Save ON (handleSaveToggle)
-  //   2. Experimenter clicks New Participant (handleNewParticipant)
-  // Never auto-claimed on mount — prevents double-increment on reload.
 
 
   useEffect(() => {
@@ -1850,7 +1469,6 @@ function App({
           .then(res => {
             const newTask = res.data.current_task;
             setCurrentRobotTask(prev => {
-              if (newTask !== prev && newTask) setGameVisible(true);
               return newTask;
             });
             setExecutedRobotTasks(res.data.executed_tasks);
@@ -1872,13 +1490,11 @@ function App({
 
   // Function to start the question timer
   const startQuestionTimer = useCallback(() => {
-    console.log("startQuestionTimer called");
     if (questionTimeoutRef.current) {
       clearTimeout(questionTimeoutRef.current);
     }
     // DISABLED: question popup timer removed for experiment
     questionTimeoutRef.current = null && setTimeout(() => {
-      console.log("Question timer expired - calling showQuestion");
       showQuestion();
     }, QUESTION_INTERVAL_MS); // show question every 20 minutes
   }, [showQuestion]);
@@ -1910,14 +1526,11 @@ function App({
 
   // Monitor taskOrder changes and manage question timer
   useEffect(() => {
-    console.log("Question timer useEffect - taskOrder:", taskOrder, "robotStarted:", robotStarted, "finished:", finished);
     if (taskOrder === "Question" && robotStarted && !finished) {
       // Start question timer when Question mode is enabled and robot is running
-      console.log("Starting question timer");
       startQuestionTimer();
     } else {
       // Stop question timer when Question mode is disabled or robot is not running
-      console.log("Stopping question timer");
       stopQuestionTimer();
     }
   }, [taskOrder, robotStarted, finished, startQuestionTimer, stopQuestionTimer]);
@@ -1955,9 +1568,6 @@ function App({
         const orderToSave = currentBlockOrder.length > 0 ? currentBlockOrder : tasks;
         
         // Log the exact block order being saved
-        console.log("🔍 Saving block order for participant:", participantId);
-        console.log("🔍 Current block order state:", currentBlockOrder.map(b => b.name));
-        console.log("🔍 Block order being saved:", orderToSave.map(b => b.name || b.name));
         
         axios.post("http://127.0.0.1:8000/save-participant-order", {
           participantId: participantId,
@@ -1965,19 +1575,12 @@ function App({
           taskMode: taskMode
         })
         .then((res) => {
-          console.log("✅ Participant block order saved:", res.data);
         })
         .catch((err) => {
           console.error("❌ Failed to save participant block order:", err);
         });
       }
 
-      // Set the first human task name so the instruction panel shows immediately.
-      // This is the ONLY place (besides nextHumanTask) that sets currentHumanTaskName.
-      // The polling loop never touches it — display only changes on human action.
-      // Find the first READY human task — dep-sorted, not section-order.
-      // No-dep tasks first (Museum, Triangle, Snap_buttom etc.) so the human
-      // starts immediately on independent work rather than waiting.
       const robotNamesLower = new Set(
         tasks.filter(t => t.assignedTo === "Robot").map(t => t.name?.trim().toLowerCase())
       );
@@ -1992,12 +1595,6 @@ function App({
       };
 
       const readyAtStart = humanTaskList.filter(isReadyAtStart);
-      // Tie-break among tasks that are ALL already at 0 deps (this list is
-      // pre-filtered to isReadyAtStart) with the same seeded shuffle used by
-      // the allocation/metrics math, so the order the human is actually
-      // offered these independent tasks in matches what was modelled, and
-      // varies participant-to-participant and across this participant's own
-      // scenarios instead of always starting with the same task in TaskID order.
       const effectiveParticipantIdStart = participantId || participantIdProp || "UNKNOWN";
       const shuffledStartOrder = seededShuffle(readyAtStart.map(t=>t.id), `${effectiveParticipantIdStart}|${selectedScenario}|${now}`);
       readyAtStart.sort((a, b) => {
@@ -2008,20 +1605,6 @@ function App({
       const firstHumanTask = readyAtStart[0] || humanTaskList[0];
       if (firstHumanTask) setCurrentHumanTaskName(firstHumanTask.name);
 
-      // Reorder the FULL task list before sending to the backend.
-      //
-      // Strategy: sort by dependency DEPTH first (depth = longest prerequisite
-      // chain length), then shuffle within each depth level using the seeded
-      // PRNG. This guarantees:
-      //   1. A task never appears before its prerequisites in the queue.
-      //   2. All depth-0 tasks (Hospital_base, Wheel_holder, Museum, Triangle…)
-      //      are shuffled together, so Hospital_base can appear first instead
-      //      of always being pushed to the end by accident.
-      //   3. Each run gets a different interleaving (seed includes `now`) so
-      //      the task order never feels fixed, while still respecting dep depth.
-      //
-      // This only reorders the array; every task's own fields (assignedTo,
-      // dependencies, etc.) are untouched — it cannot change who does what.
       const allDepMapForOrder = taskDependencies?.dependencies || {};
       // Build a name→id map so we can resolve dep names to IDs
       const nameToId = Object.fromEntries(tasks.map(t => [t.name?.trim().toLowerCase(), t.id]));
@@ -2059,7 +1642,6 @@ function App({
       // Start execution with current task assignments
       axios.post("http://127.0.0.1:8000/start-execution", tasksForBackend)
         .then((res) => {
-          console.log("✅ Execution started:", res.data);
         })
         .catch((err) => {
           console.error("❌ Failed to start execution:", err);
@@ -2109,7 +1691,6 @@ function App({
 
     // Check dependencies before allowing task completion
     if (currentTaskBlocked) {
-      console.log("Task is blocked by dependencies, cannot proceed");
       return;
     }
 
@@ -2143,22 +1724,9 @@ function App({
     setCurrentTaskBlocked(false);
     setBlockedTaskMessage("");
 
-    // Track completed human tasks for inspection popup trigger.
-    // HumanInstruction watches completedTaskNames + completedTaskAssignments
-    // to know when a screw task finishes and show the inspection popup.
-    // Must update BEFORE logEvent so the popup fires on this render cycle.
     const taskName = currentTask.name;
     setCompletedTaskAssignments(prev => ({ ...prev, [taskName]: "Human" }));
 
-    // Trigger inspection popup immediately if this task has a trigger.
-    // Done HERE in App.js so it fires regardless of isBlocked state in HumanInstruction.
-    // Inspections only fire in real experiment scenarios (A/B/C/D), not training.
-    // Wheel_screw is intentionally excluded — it's always done by the human
-    // (fixed task), so there's nothing independent to verify.
-    // Combined screw groups (Hospital_screws, Wheel_holder_screws) are handled
-    // entirely in the robot-finished-tasks block above — they only fire once
-    // the robot has completed its part of that group, covering both screws
-    // in ONE popup instead of one per screw.
     const HUMAN_PATH_EXCLUDED = new Set(["Wheel_screw"]);
     if (!trainingOnly && !HUMAN_PATH_EXCLUDED.has(taskName)) {
       const key = TASK_TO_INSPECTION_KEY[taskName];
@@ -2191,15 +1759,6 @@ function App({
       setHumanTimeS(elapsedNow);
     }
 
-    // ── TASK DISPLAY FIX ────────────────────────────────────────────────────
-    // Advance currentHumanTaskName purely in the frontend — never wait for
-    // the backend to tell us what comes next. This is the ONLY place that
-    // advances the displayed task; the polling loop must NOT touch it.
-    //
-    // Find the next human task that:
-    //   1. Is not the current task
-    //   2. Is not already finished (in all_finished_tasks)
-    // We use the frontend task list order, which matches the allocation order.
     const doneNamesLower = new Set([
       ...(finishedTasks?.all_finished || []).map(n => n.trim().toLowerCase()),
       currentTask.name.trim().toLowerCase(),   // include current (just completed)
@@ -2215,18 +1774,10 @@ function App({
       );
       const allDepMap = taskDependencies?.dependencies || {};
 
-      // A task is "ready now" if all its deps are either:
-      //   - already finished, OR
-      //   - assigned to human (human will do them in sequence, no robot wait needed)
-      // Note: if a dep is assigned to robot and NOT yet finished, the task is blocked.
       const isReadyNow = (t) => {
         const deps = allDepMap[t.name] || [];
         return deps.every(d => {
           const dl = d.trim().toLowerCase();
-          // Dep is satisfied only if it is ALREADY FINISHED.
-          // A human-assigned dep that is not yet done is NOT satisfied —
-          // the human must complete it first (via Next clicks) before this task appears.
-          // A robot-assigned dep that is not finished blocks this task too (handled by blocked state).
           return doneNamesLower.has(dl);
         });
       };
@@ -2237,13 +1788,6 @@ function App({
       const readyTasks = remaining.filter(isReadyNow);
       const blockedTasks = remaining.filter(t => !isReadyNow(t));
 
-      // Sort ready tasks: prioritise whichever one actually unblocks the
-      // ROBOT next (i.e. is a direct dependency of a robot task that hasn't
-      // started yet) — otherwise the human can end up doing some task that
-      // doesn't matter to the robot's progress while the robot sits idle
-      // waiting on a DIFFERENT ready-but-not-yet-picked task. Among tasks
-      // that are equally (ir)relevant to the robot, keep the existing
-      // "fewer own deps first" tiebreak.
       const dependentsOf = {};
       for (const [taskName, deps] of Object.entries(allDepMap)) {
         for (const d of deps) {
@@ -2270,11 +1814,6 @@ function App({
         return check(tNameLower);
       };
 
-      // Final tiebreak, only reached when two ready tasks are equally
-      // relevant to the robot AND have the same number of own deps: the same
-      // seeded per-participant+scenario shuffle used everywhere else, so
-      // genuinely-arbitrary choices vary by participant instead of always
-      // falling back to fixed TaskID order.
       const effectiveParticipantIdNext = participantId || participantIdProp || "UNKNOWN";
       const shuffledTieOrder = seededShuffle(humanTasks.map(t=>t.id), `${effectiveParticipantIdNext}|${selectedScenario}`);
       readyTasks.sort((a, b) => {
@@ -2293,23 +1832,6 @@ function App({
       // Show the ready task; if none is ready yet, show first blocked (blocked state handles display)
       setCurrentHumanTaskName((nextTask || remaining[0]).name);
     } else {
-      // All human tasks done — mark finished.
-      //
-      // NOTE: this task's real duration and lastAgentFinishRef.current.Human
-      // were ALREADY correctly recorded a few lines above (right after the
-      // "HUMAN_TASK_COMPLETE" logEvent call, before we knew whether this was
-      // the last task). This branch used to redundantly recompute
-      // taskActualDurationsRef.current[currentTask.name] a second time here —
-      // but by this point lastAgentFinishRef.current.Human had already been
-      // advanced to the same elapsedNow above, so
-      // elapsedNow - lastAgentFinishRef.current.Human always evaluated to 0,
-      // silently overwriting the correct duration with 0. Since this branch
-      // only runs for the human's LAST task — which in this study is always
-      // the fixed "Inspection" task — every participant's logged
-      // Actual_Duration_s for Inspection was being zeroed out, even though
-      // the correct value had already been captured. Do not touch
-      // taskActualDurationsRef or lastAgentFinishRef here again — just mark
-      // the run as finished.
       setFinished(true);
       stopQuestionTimer();
       setCurrentHumanStep(humanTasks.length - 1);
@@ -2406,14 +1928,6 @@ function App({
       }
       setTasks(allocatedTasks);
       setAllocationConfirmed(true);
-      // Preference Satisfaction Score:
-      // For each flexible task assigned to Human, add its preference score.
-      // Then divide by the maximum possible (sum of all scores 0+1+...+10 = 55
-      // scaled to the number of flexible tasks).
-      // This gives a 0–100% measure of how well the allocation respects preferences.
-      // PSS (Preference Satisfaction Score): what % of total preference
-      // score ended up with the human operator.
-      // Scores are 0–8. PSS=100% means human got all their preferred tasks.
       const flexibleTasks = allocatedTasks.filter(t => !t.fixedToHuman);
       const humanFlexTasks = allocatedTasks.filter(t => !t.fixedToHuman && t.assignedTo === "Human");
       const scoreSum    = humanFlexTasks.reduce((sum, t) => sum + (Number(taskScores[t.id]) || 4), 0);
@@ -2447,7 +1961,6 @@ function App({
           <div className="top-left-panel">
             <TopBar
               participantId={participantIdProp || participantId}
-              awarenessScore={awarenessScore}
               saveEnabled={saveEnabled}
               handleSaveToggle={handleSaveToggle}
               testingMode={testingMode}
@@ -2598,11 +2111,6 @@ function App({
                   <div style={{fontSize:"0.85vw",fontWeight:800,color:"#1D9E75"}}>
                     ✓ {Math.floor(executionTime/60)}m {String(executionTime%60).padStart(2,'0')}s
                   </div>
-                  {awarenessScore > 0 && (
-                    <div style={{fontSize:"0.55vw",color:"#3C3489",marginTop:"0.1vw"}}>
-                      ⭐ {awarenessScore}
-                    </div>
-                  )}
                 </div>
 
               </div>
